@@ -1,6 +1,6 @@
 use base64::{engine::general_purpose, Engine as _};
-use keyring::{error::Error as KeyringError, Entry};
-use rand::{rngs::OsRng, RngCore};
+use keyring_core::{CredentialStore, Entry, Error as KeyringError};
+use rand::{rngs::SysRng, TryRng};
 use thiserror::Error;
 
 const DEFAULT_SERVICE_NAME: &str = "chissu-pam";
@@ -58,7 +58,9 @@ pub struct EmbeddingKey {
 impl EmbeddingKey {
     pub fn generate() -> Self {
         let mut bytes = vec![0u8; AES_GCM_KEY_BYTES];
-        OsRng.fill_bytes(&mut bytes);
+        SysRng
+            .try_fill_bytes(&mut bytes)
+            .expect("OS random source unavailable");
         Self { bytes }
     }
 
@@ -99,15 +101,28 @@ pub enum EmbeddingKeyLookupError {
 #[derive(Debug, Clone, Copy)]
 pub struct KeyringSecretServiceProbe;
 
+fn secret_entry(user: &str) -> Result<Entry, SecretServiceError> {
+    let entry_error = |err: KeyringError| {
+        SecretServiceError::new(
+            user,
+            DEFAULT_SERVICE_NAME,
+            format!("failed to create keyring entry: {err}"),
+        )
+    };
+    let store: std::sync::Arc<CredentialStore> =
+        dbus_secret_service_keyring_store::Store::new().map_err(entry_error)?;
+    Entry::new_in_store_with_modifiers(
+        &store,
+        DEFAULT_SERVICE_NAME,
+        user,
+        &std::collections::HashMap::from([("target", "default")]),
+    )
+    .map_err(entry_error)
+}
+
 impl SecretServiceProbe for KeyringSecretServiceProbe {
     fn check(&self, user: &str) -> Result<(), SecretServiceError> {
-        let entry = Entry::new(DEFAULT_SERVICE_NAME, user).map_err(|err| {
-            SecretServiceError::new(
-                user,
-                DEFAULT_SERVICE_NAME,
-                format!("failed to create keyring entry: {err}"),
-            )
-        })?;
+        let entry = secret_entry(user)?;
         match entry.get_password() {
             Ok(_) | Err(KeyringError::NoEntry) => Ok(()),
             Err(err) => Err(SecretServiceError::new(
@@ -127,13 +142,7 @@ pub fn ensure_secret_service_available<P: SecretServiceProbe>(
 }
 
 pub fn fetch_embedding_key(user: &str) -> Result<EmbeddingKeyStatus, EmbeddingKeyLookupError> {
-    let entry = Entry::new(DEFAULT_SERVICE_NAME, user).map_err(|err| {
-        SecretServiceError::new(
-            user,
-            DEFAULT_SERVICE_NAME,
-            format!("failed to create keyring entry: {err}"),
-        )
-    })?;
+    let entry = secret_entry(user)?;
 
     match entry.get_password() {
         Ok(secret) => decode_embedding_key(user, &secret).map(EmbeddingKeyStatus::Present),
@@ -145,13 +154,7 @@ pub fn fetch_embedding_key(user: &str) -> Result<EmbeddingKeyStatus, EmbeddingKe
 }
 
 pub fn store_embedding_key(user: &str, key: &[u8]) -> Result<(), SecretServiceError> {
-    let entry = Entry::new(DEFAULT_SERVICE_NAME, user).map_err(|err| {
-        SecretServiceError::new(
-            user,
-            DEFAULT_SERVICE_NAME,
-            format!("failed to create keyring entry: {err}"),
-        )
-    })?;
+    let entry = secret_entry(user)?;
 
     entry
         .set_password(&general_purpose::STANDARD.encode(key))

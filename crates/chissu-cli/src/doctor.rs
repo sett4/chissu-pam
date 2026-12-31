@@ -668,7 +668,18 @@ fn check_model(name: &str, path: Option<&PathBuf>) -> DoctorCheck {
 }
 
 fn check_secret_service<P: SecretServiceProbe>(probe: &P) -> DoctorCheck {
-    let user = whoami::username();
+    let user = match whoami::username() {
+        Ok(user) => user,
+        Err(err) => {
+            return DoctorCheck {
+                name: CHECK_SECRET_SERVICE.into(),
+                status: CheckStatus::Fail,
+                message: format!("failed to determine current user: {err}"),
+                path: None,
+                device: None,
+            }
+        }
+    };
     match ensure_secret_service_available(probe, &user) {
         Ok(_) => DoctorCheck {
             name: CHECK_SECRET_SERVICE.into(),

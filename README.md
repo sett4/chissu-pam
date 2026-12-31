@@ -55,7 +55,7 @@ recovery shell, and test against a non-critical PAM service first.
 - Linux with Video4Linux2 (V4L2) support.
 - An infrared-capable webcam and permission to access the relevant
   `/dev/video*` device.
-- Rust 1.85 or newer plus `cargo` for source builds.
+- Rust 1.101.0 (the version pinned by mise) plus `cargo` for source builds.
 - GNOME Secret Service, or another libsecret-compatible keyring, running in the
   target user's session.
 - systemd-logind with an active desktop session for users who expect face

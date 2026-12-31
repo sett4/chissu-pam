@@ -5,7 +5,8 @@ edition.workspace = true
 
 [dependencies]
 v4l = "0.14"
-image = { version = "0.24", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+dlib-image = { package = "image", version = "0.24", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 dlib-face-recognition = { version = "0.3", features = ["openblas"] }
@@ -13,8 +14,9 @@ tracing = "0.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 uuid = { version = "1", features = ["v4"] }
 tempfile = "3"
-thiserror = "1.0"
-keyring = { version = "3.6", default-features = false, features = ["sync-secret-service", "crypto-rust"] }
-aes-gcm = { version = "0.10", features = ["aes"] }
-rand = "0.8"
-base64 = "0.21"
+thiserror = "2"
+keyring-core = "1.1"
+dbus-secret-service-keyring-store = { version = "1.1", features = ["crypto-rust"] }
+aes-gcm = "0.11"
+rand = { version = "0.10", default-features = false, features = ["sys_rng"] }
+base64 = "0.23"

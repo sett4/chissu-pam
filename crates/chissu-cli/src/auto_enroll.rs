@@ -200,7 +200,7 @@ fn display_device(device: &DeviceLocator) -> String {
 }
 
 fn resolve_target_user(requested: Option<&str>) -> AppResult<String> {
-    let current = whoami::username();
+    let current = whoami::username().map_err(std::io::Error::from)?;
     let is_root = unsafe { libc::geteuid() == 0 };
     resolve_target_user_inner(requested, is_root, &current)
 }

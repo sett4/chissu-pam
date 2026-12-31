@@ -710,8 +710,8 @@ pub fn convert_frame_to_image(data: &[u8], format: &Format) -> AppResult<GrayIma
             }
 
             let mut buffer = Vec::with_capacity(expected_pixels);
-            let mut chunks = data[..expected_bytes].chunks_exact(4);
-            for chunk in &mut chunks {
+            let (chunks, remainder) = data[..expected_bytes].as_chunks::<4>();
+            for chunk in chunks {
                 buffer.push(chunk[0]);
                 if buffer.len() == expected_pixels {
                     break;
@@ -719,7 +719,6 @@ pub fn convert_frame_to_image(data: &[u8], format: &Format) -> AppResult<GrayIma
                 buffer.push(chunk[2]);
             }
 
-            let remainder = chunks.remainder();
             if !remainder.is_empty() {
                 return Err(AppError::FrameProcessing(
                     "incomplete YUYV macro-pixel encountered".into(),
@@ -739,7 +738,12 @@ fn write_image(image: &GrayImage, path: &Path) -> AppResult<()> {
     let mut file = std::fs::File::create(path)?;
     let encoder = PngEncoder::new(&mut file);
     encoder
-        .write_image(image.as_raw(), image.width(), image.height(), ColorType::L8)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            ColorType::L8.into(),
+        )
         .map_err(|err| AppError::FrameProcessing(format!("failed to encode PNG: {err}")))?;
     file.flush()?;
     Ok(())
