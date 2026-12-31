@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
 use base64::{engine::general_purpose, Engine as _};
-use rand::{rngs::OsRng, RngCore};
+use rand::{rngs::SysRng, TryRng};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
@@ -197,9 +197,11 @@ fn serialize_encrypted_store(embeddings: &[EnrolledEmbedding], key: &[u8]) -> Ap
     let cipher = Aes256Gcm::new_from_slice(key)
         .map_err(|_| AppError::Encryption("invalid AES-GCM key length".into()))?;
     let mut nonce = [0u8; STORE_NONCE_LEN];
-    OsRng.fill_bytes(&mut nonce);
+    SysRng
+        .try_fill_bytes(&mut nonce)
+        .map_err(|err| AppError::Encryption(format!("failed to generate nonce: {err}")))?;
     let ciphertext = cipher
-        .encrypt(Nonce::from_slice(&nonce), plaintext.as_ref())
+        .encrypt(&Nonce::from(nonce), plaintext.as_ref())
         .map_err(|err| AppError::Encryption(format!("failed to encrypt embedding store: {err}")))?;
     let wrapper = EncryptedEmbeddingStore {
         version: STORE_VERSION,
@@ -235,13 +237,13 @@ fn decrypt_encrypted_store(
     let nonce_bytes = general_purpose::STANDARD
         .decode(wrapper.nonce.trim())
         .map_err(|err| AppError::Encryption(format!("invalid nonce encoding: {err}")))?;
-    if nonce_bytes.len() != STORE_NONCE_LEN {
-        return Err(AppError::Encryption(format!(
+    let nonce = Nonce::try_from(nonce_bytes.as_slice()).map_err(|_| {
+        AppError::Encryption(format!(
             "expected nonce of {} bytes but found {}",
             STORE_NONCE_LEN,
             nonce_bytes.len()
-        )));
-    }
+        ))
+    })?;
 
     let ciphertext = general_purpose::STANDARD
         .decode(wrapper.ciphertext.trim())
@@ -250,7 +252,7 @@ fn decrypt_encrypted_store(
     let cipher = Aes256Gcm::new_from_slice(key_bytes)
         .map_err(|_| AppError::Encryption("invalid AES-GCM key length".into()))?;
     let plaintext = cipher
-        .decrypt(Nonce::from_slice(&nonce_bytes), ciphertext.as_ref())
+        .decrypt(&nonce, ciphertext.as_ref())
         .map_err(|err| AppError::Encryption(format!("failed to decrypt embedding store: {err}")))?;
 
     serde_json::from_slice(&plaintext).map_err(|err| AppError::InvalidFeatureFile {
@@ -283,6 +285,29 @@ mod tests {
 
         let loaded = store.load(&path, None).unwrap();
         assert_eq!(loaded, embeddings);
+    }
+
+    #[test]
+    fn reads_store_written_by_aes_gcm_0_10() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("faces.json");
+        fs::write(
+            &path,
+            r#"{
+            "version": 1,
+            "algorithm": "AES-256-GCM",
+            "nonce": "2kopqeSVFVl5Ycr+",
+            "ciphertext": "LqdnRQWnKwg9xkr8Ch7XQYpe"
+        }"#,
+        )
+        .unwrap();
+
+        let loaded = FilesystemFaceStore.load(&path, Some(&[0x22; 32])).unwrap();
+        assert!(loaded.is_empty());
+        assert!(matches!(
+            FilesystemFaceStore.load(&path, Some(&[0x23; 32])),
+            Err(AppError::Encryption(_))
+        ));
     }
 
     #[test]

@@ -738,7 +738,12 @@ fn write_image(image: &GrayImage, path: &Path) -> AppResult<()> {
     let mut file = std::fs::File::create(path)?;
     let encoder = PngEncoder::new(&mut file);
     encoder
-        .write_image(image.as_raw(), image.width(), image.height(), ColorType::L8)
+        .write_image(
+            image.as_raw(),
+            image.width(),
+            image.height(),
+            ColorType::L8.into(),
+        )
         .map_err(|err| AppError::FrameProcessing(format!("failed to encode PNG: {err}")))?;
     file.flush()?;
     Ok(())

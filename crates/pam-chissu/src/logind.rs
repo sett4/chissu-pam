@@ -3,10 +3,7 @@ use std::path::PathBuf;
 
 use chissu_config::SecretServiceSessionMode;
 use thiserror::Error;
-use zbus::{
-    blocking::{Connection, Proxy},
-    zvariant::OwnedObjectPath,
-};
+use zbus::{Connection, OwnedObjectPath, Proxy};
 
 #[derive(Debug, Default, Clone)]
 pub struct LogindInspector;
@@ -21,84 +18,96 @@ impl LogindInspector {
         uid: u32,
         tty_hint: Option<&str>,
     ) -> Result<Option<SessionEnvironment>, LogindInspectorError> {
-        let connection = Connection::system()?;
-        let manager = Proxy::new(
-            &connection,
-            "org.freedesktop.login1",
-            "/org/freedesktop/login1",
-            "org.freedesktop.login1.Manager",
-        )?;
-        let user_path: OwnedObjectPath = manager.call("GetUser", &(uid,))?;
-        let user_proxy = Proxy::new(
-            &connection,
-            "org.freedesktop.login1",
-            user_path.as_ref(),
-            "org.freedesktop.login1.User",
-        )?;
-
-        let runtime_dir = resolve_runtime_dir(
-            uid,
-            normalize_string(user_proxy.get_property::<String>("RuntimePath").ok()),
-        );
-        let sessions: Vec<(String, OwnedObjectPath)> = user_proxy.get_property("Sessions")?;
-        if sessions.is_empty() {
-            return Ok(None);
-        }
-
-        let mut records = Vec::with_capacity(sessions.len());
-        for (session_id, path) in sessions {
-            let proxy = Proxy::new(
+        futures_lite::future::block_on(async {
+            let connection = Connection::system().await?;
+            let manager = Proxy::new(
                 &connection,
                 "org.freedesktop.login1",
-                path.as_ref(),
-                "org.freedesktop.login1.Session",
-            )?;
-            let mut record = SessionRecord {
-                id: session_id,
-                seat: proxy
-                    .get_property::<(String, OwnedObjectPath)>("Seat")
-                    .ok()
-                    .and_then(|(seat, _)| normalize_string(Some(seat))),
-                tty: proxy
-                    .get_property::<String>("TTY")
-                    .ok()
-                    .and_then(|tty| normalize_tty(&tty)),
-                state: proxy
-                    .get_property::<String>("State")
-                    .ok()
-                    .and_then(|s| normalize_string(Some(s)))
-                    .unwrap_or_else(|| "unknown".into()),
-                class: proxy
-                    .get_property::<String>("Class")
-                    .ok()
-                    .and_then(|s| normalize_string(Some(s)))
-                    .unwrap_or_else(|| "unknown".into()),
-                display: proxy
-                    .get_property::<String>("Display")
-                    .ok()
-                    .and_then(|s| normalize_string(Some(s))),
-                session_type: proxy
-                    .get_property::<String>("Type")
-                    .ok()
-                    .and_then(|s| normalize_string(Some(s))),
-                active: false,
+                "/org/freedesktop/login1",
+                "org.freedesktop.login1.Manager",
+            )
+            .await?;
+            let user_path: OwnedObjectPath = manager.call("GetUser", &(uid,)).await?;
+            let user_proxy = Proxy::new(
+                &connection,
+                "org.freedesktop.login1",
+                user_path.as_ref(),
+                "org.freedesktop.login1.User",
+            )
+            .await?;
+
+            let runtime_dir = resolve_runtime_dir(
+                uid,
+                normalize_string(user_proxy.get_property::<String>("RuntimePath").await.ok()),
+            );
+            let sessions: Vec<(String, OwnedObjectPath)> =
+                user_proxy.get_property("Sessions").await?;
+            if sessions.is_empty() {
+                return Ok(None);
+            }
+
+            let mut records = Vec::with_capacity(sessions.len());
+            for (session_id, path) in sessions {
+                let proxy = Proxy::new(
+                    &connection,
+                    "org.freedesktop.login1",
+                    path.as_ref(),
+                    "org.freedesktop.login1.Session",
+                )
+                .await?;
+                let mut record = SessionRecord {
+                    id: session_id,
+                    seat: proxy
+                        .get_property::<(String, OwnedObjectPath)>("Seat")
+                        .await
+                        .ok()
+                        .and_then(|(seat, _)| normalize_string(Some(seat))),
+                    tty: proxy
+                        .get_property::<String>("TTY")
+                        .await
+                        .ok()
+                        .and_then(|tty| normalize_tty(&tty)),
+                    state: proxy
+                        .get_property::<String>("State")
+                        .await
+                        .ok()
+                        .and_then(|s| normalize_string(Some(s)))
+                        .unwrap_or_else(|| "unknown".into()),
+                    class: proxy
+                        .get_property::<String>("Class")
+                        .await
+                        .ok()
+                        .and_then(|s| normalize_string(Some(s)))
+                        .unwrap_or_else(|| "unknown".into()),
+                    display: proxy
+                        .get_property::<String>("Display")
+                        .await
+                        .ok()
+                        .and_then(|s| normalize_string(Some(s))),
+                    session_type: proxy
+                        .get_property::<String>("Type")
+                        .await
+                        .ok()
+                        .and_then(|s| normalize_string(Some(s))),
+                    active: false,
+                };
+                if record.state.is_empty() {
+                    record.state = "unknown".into();
+                }
+                if record.class.is_empty() {
+                    record.class = "unknown".into();
+                }
+                record.active = proxy.get_property::<bool>("Active").await.unwrap_or(false);
+                records.push(record);
+            }
+
+            let selection = select_session(&records, tty_hint);
+            let Some(record) = selection.cloned() else {
+                return Ok(None);
             };
-            if record.state.is_empty() {
-                record.state = "unknown".into();
-            }
-            if record.class.is_empty() {
-                record.class = "unknown".into();
-            }
-            record.active = proxy.get_property::<bool>("Active").unwrap_or(false);
-            records.push(record);
-        }
 
-        let selection = select_session(&records, tty_hint);
-        let Some(record) = selection.cloned() else {
-            return Ok(None);
-        };
-
-        Ok(Some(SessionEnvironment::from_record(record, runtime_dir)))
+            Ok(Some(SessionEnvironment::from_record(record, runtime_dir)))
+        })
     }
 }
 

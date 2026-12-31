@@ -12,7 +12,7 @@ pub struct KeyringCheckSummary {
 }
 
 pub fn run_keyring_check() -> AppResult<KeyringCheckSummary> {
-    let user = whoami::username();
+    let user = whoami::username().map_err(std::io::Error::from)?;
     check_with_probe(&KeyringSecretServiceProbe, user)
 }
 

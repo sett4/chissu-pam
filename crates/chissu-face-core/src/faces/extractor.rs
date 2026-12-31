@@ -287,7 +287,13 @@ impl DlibBackend {
 
 impl FaceEmbeddingBackend for DlibBackend {
     fn extract(&self, image: &RgbImage, num_jitters: u32) -> AppResult<Vec<FaceEmbeddingRecord>> {
-        let matrix = ImageMatrix::from_image(image);
+        let pixels = dlib_image::ImageBuffer::<dlib_image::Rgb<u8>, _>::from_raw(
+            image.width(),
+            image.height(),
+            image.as_raw().as_slice(),
+        )
+        .ok_or_else(|| AppError::FrameProcessing("invalid RGB image dimensions".into()))?;
+        let matrix = ImageMatrix::from_image(&pixels);
         let locations = self.detector.face_locations(&matrix);
 
         let mut landmarks = Vec::with_capacity(locations.len());
