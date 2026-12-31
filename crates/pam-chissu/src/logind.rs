@@ -183,7 +183,7 @@ impl SessionEnvironment {
     pub fn summary(&self) -> String {
         format!(
             "session={} tty={} seat={} type={} display={} runtime={}",
-            &self.session_id,
+            self.session_id,
             self.tty.as_deref().unwrap_or("-"),
             self.seat.as_deref().unwrap_or("-"),
             self.session_type.as_deref().unwrap_or("-"),
